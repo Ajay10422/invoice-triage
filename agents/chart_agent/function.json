@@ -1,0 +1,13 @@
+{
+  "scriptFile": "handler.py",
+  "bindings": [
+    {
+      "name": "msg",
+      "type": "serviceBusTrigger",
+      "direction": "in",
+      "topicName": "etl-pipeline",
+      "subscriptionName": "charts",
+      "connection": "SERVICEBUS_CONNECTION_STRING"
+    }
+  ]
+}

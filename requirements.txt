@@ -1,0 +1,36 @@
+# Azure Functions runtime
+azure-functions>=1.18.0
+
+# Azure SDK — core services
+azure-storage-blob>=12.19.0
+azure-servicebus>=7.11.0
+azure-data-tables>=12.5.0
+azure-search-documents>=11.4.0
+azure-ai-documentintelligence>=1.0.0
+openpyxl>=3.1.0
+xlrd>=2.0.1
+python-docx>=1.1.0
+azure-identity>=1.15.0
+azure-keyvault-secrets>=4.7.0
+azure-monitor-opentelemetry>=1.2.0
+
+# OpenAI / LLM
+openai>=1.30.0
+
+# Data processing
+pandas>=2.2.0
+pyarrow>=15.0.0
+chardet>=5.2.0
+pydantic>=2.6.0
+python-dateutil>=2.9.0
+
+# Charts
+plotly>=5.20.0
+kaleido>=0.2.1
+matplotlib>=3.8.0
+
+# Dev / test
+pytest>=8.0.0
+pytest-asyncio>=0.23.0
+pytest-mock>=3.12.0
+python-dotenv>=1.0.0

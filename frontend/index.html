@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Invoice Triage — AI ETL Pipeline</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <!-- ── Header ──────────────────────────────────────────────────────────── -->
+  <header>
+    <div class="header-inner">
+      <div class="logo">
+        <span class="logo-icon">&#9881;</span>
+        <span class="logo-text">Invoice Triage</span>
+      </div>
+      <p class="tagline">AI-powered multi-format ETL pipeline</p>
+    </div>
+  </header>
+
+  <main>
+
+    <!-- ── Section 1: Upload ─────────────────────────────────────────────── -->
+    <section id="upload-section" class="card">
+      <h2>Upload Document</h2>
+
+      <div id="drop-zone" role="button" tabindex="0"
+           aria-label="Drop file here or click to browse">
+        <div class="drop-icon">&#128196;</div>
+        <p class="drop-primary">Drag &amp; drop your file here</p>
+        <p class="drop-secondary">or <strong>click to browse</strong></p>
+        <p class="drop-types">
+          CSV &bull; TSV &bull; Excel (.xlsx/.xls) &bull; JSON &bull;
+          PDF &bull; Word (.docx) &bull; JPEG &bull; PNG &bull; TIFF &bull; BMP
+        </p>
+        <input type="file" id="file-input"
+               accept=".csv,.tsv,.txt,.xlsx,.xls,.json,.pdf,.docx,.jpg,.jpeg,.png,.tiff,.tif,.bmp"
+               hidden />
+      </div>
+
+      <div id="selected-file" class="selected-file" hidden>
+        <span class="file-badge">&#128196;</span>
+        <span id="file-name" class="file-name-text"></span>
+        <button id="clear-file" class="btn-icon" aria-label="Remove file" title="Remove">&#x2715;</button>
+      </div>
+
+      <div class="prompt-group">
+        <label for="prompt-input">Processing instructions <span class="optional">(optional)</span></label>
+        <textarea id="prompt-input" rows="3"
+          placeholder="e.g. Normalize vendor names, convert all amounts to USD, flag invoices over $50,000, highlight duplicates"></textarea>
+      </div>
+
+      <button id="submit-btn" class="btn-primary" disabled>
+        <span id="submit-label">Start Pipeline</span>
+        <span id="submit-spinner" class="spinner" hidden></span>
+      </button>
+
+      <div id="upload-error" class="alert alert-error" hidden></div>
+    </section>
+
+    <!-- ── Section 2: Pipeline Progress ─────────────────────────────────── -->
+    <section id="progress-section" class="card" hidden>
+      <div class="section-header">
+        <h2>Pipeline Running</h2>
+        <span id="run-id-badge" class="run-id-badge"></span>
+      </div>
+
+      <ol id="stage-list" class="stage-list">
+        <li id="stage-STARTED"   class="stage">
+          <span class="stage-dot"></span>
+          <span class="stage-label">Queued</span>
+        </li>
+        <li id="stage-EXTRACT"   class="stage">
+          <span class="stage-dot"></span>
+          <span class="stage-label">Extract &amp; Schema Inference</span>
+        </li>
+        <li id="stage-TRANSFORM" class="stage">
+          <span class="stage-dot"></span>
+          <span class="stage-label">Transform &amp; Normalize</span>
+        </li>
+        <li id="stage-VALIDATE"  class="stage">
+          <span class="stage-dot"></span>
+          <span class="stage-label">Validate &amp; Deduplicate</span>
+        </li>
+        <li id="stage-SAVE"      class="stage">
+          <span class="stage-dot"></span>
+          <span class="stage-label">Index &amp; Save</span>
+        </li>
+        <li id="stage-COMPLETED" class="stage">
+          <span class="stage-dot"></span>
+          <span class="stage-label">Completed</span>
+        </li>
+      </ol>
+
+      <div id="status-detail" class="status-detail"></div>
+
+      <div id="failed-banner" class="alert alert-error" hidden>
+        <strong>Pipeline failed:</strong>
+        <span id="failed-reason"></span>
+        <button id="retry-btn" class="btn-secondary">Upload another file</button>
+      </div>
+    </section>
+
+    <!-- ── Section 3: Results ────────────────────────────────────────────── -->
+    <section id="results-section" class="card" hidden>
+      <h2>Results</h2>
+
+      <!-- Validation Report -->
+      <div id="validation-panel" class="panel">
+        <h3>&#10003; Validation Report</h3>
+        <div id="report-summary" class="report-summary"></div>
+        <div class="table-scroll">
+          <table id="rules-table" class="data-table" hidden>
+            <thead>
+              <tr>
+                <th>Rule</th>
+                <th>Type</th>
+                <th>Column</th>
+                <th>Failures</th>
+              </tr>
+            </thead>
+            <tbody id="rules-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Charts -->
+      <div id="charts-panel" class="panel">
+        <h3>&#128200; Charts</h3>
+        <div id="charts-loading" class="loading-msg">
+          <span class="spinner"></span> Generating charts&hellip;
+        </div>
+        <div id="charts-grid" class="charts-grid" hidden></div>
+        <div id="charts-empty" class="muted" hidden>No charts were generated for this run.</div>
+      </div>
+
+      <button id="new-run-btn" class="btn-secondary">&#8617; Start a new run</button>
+    </section>
+
+  </main>
+
+  <footer>
+    <p>Invoice Triage &mdash; Powered by Azure Functions &amp; Azure OpenAI</p>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
