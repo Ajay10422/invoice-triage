@@ -37,6 +37,7 @@ resource functionApps 'Microsoft.Web/sites@2022-09-01' = [for agent in agents: {
         { name: 'PROCESSED_CONTAINER', value: 'processed' }
         { name: 'CHARTS_CONTAINER', value: 'charts' }
         { name: 'SERVICEBUS_CONNECTION_STRING', value: serviceBusConnectionString }
+        { name: 'SERVICEBUS_NAMESPACE', value: '${baseName}-${environment}-sb' }
         { name: 'SERVICEBUS_TOPIC', value: 'etl-pipeline' }
         { name: 'AZURE_OPENAI_ENDPOINT', value: openAiEndpoint }
         { name: 'AZURE_OPENAI_DEPLOYMENT', value: 'gpt-4o-mini' }
