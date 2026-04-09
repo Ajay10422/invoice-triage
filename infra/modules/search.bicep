@@ -4,7 +4,7 @@ param location string
 resource searchService 'Microsoft.Search/searchServices@2023-11-01' = {
   name: searchServiceName
   location: location
-  sku: { name: 'basic' }
+  sku: { name: 'free' }
   properties: {
     replicaCount: 1
     partitionCount: 1

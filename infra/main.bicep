@@ -25,7 +25,7 @@ module storage 'modules/storage.bicep' = {
 module servicebus 'modules/servicebus.bicep' = {
   name: 'servicebus'
   params: {
-    namespaceName: '${baseName}-${environment}-sb'
+    namespaceName: '${baseName}-${environment}-bus'
     location: location
     topicName: 'etl-pipeline'
     subscriptions: ['extract', 'transform', 'validate', 'save', 'charts']
