@@ -40,86 +40,34 @@ No agent calls another directly. They only speak through messages — which mean
 ## Architecture
 
 ```mermaid
-flowchart TD
-    User(["👤 User\n(Browser)"])
-
-    subgraph Frontend["Frontend — Vanilla JS"]
-        UI["Drag-drop Upload\nLive Progress\nInteractive Charts"]
-    end
-
-    subgraph AzureFunctions["Azure Functions — one app per agent"]
-        StatusAgent["Status Agent\nHttpTrigger\nPOST /api/runs\nGET /api/runs/{id}"]
-        TriggerAgent["Trigger Agent\nBlobTrigger\nuploads container"]
-        ExtractAgent["Extract Agent\nServiceBusTrigger\nsubscription: extract"]
-        TransformAgent["Transform Agent\nServiceBusTrigger\nsubscription: transform"]
-        ValidateAgent["Validate Agent\nServiceBusTrigger\nsubscription: validate"]
-        SaveAgent["Save Agent\nServiceBusTrigger\nsubscription: save"]
-        ChartAgent["Chart Agent\nServiceBusTrigger\nsubscription: charts"]
-    end
-
-    subgraph ServiceBus["Azure Service Bus — Topic: etl-pipeline"]
-        SB_Extract["Subscription: extract\nSQL filter: AgentTarget = 'extract'"]
-        SB_Transform["Subscription: transform\nSQL filter: AgentTarget = 'transform'"]
-        SB_Validate["Subscription: validate\nSQL filter: AgentTarget = 'validate'"]
-        SB_Save["Subscription: save\nSQL filter: AgentTarget = 'save'"]
-        SB_Charts["Subscription: charts\nSQL filter: AgentTarget = 'charts'"]
-    end
-
-    subgraph Storage["Azure Storage"]
-        BlobUploads["Blob: uploads\n(raw documents)"]
-        BlobProcessed["Blob: processed\n(Parquet files)"]
-        BlobCharts["Blob: charts\n(HTML + PNG)"]
-        Table["Table: pipelinruns\n(run state ledger)"]
-    end
-
-    subgraph AIServices["AI Services"]
-        OpenAI["Azure OpenAI\ngpt-4o-mini\nSchema · Transforms · Rules"]
-        DI["Document Intelligence\nprebuilt-invoice\nprebuilt-layout\nprebuilt-read"]
-        Search["Azure AI Search\nInvoice index\nDuplicate detection"]
-    end
-
-    User -->|"drag & drop"| UI
-    UI -->|"POST /api/runs\n(multipart upload)"| StatusAgent
-    UI -->|"GET /api/runs/{id}\nevery 3s"| StatusAgent
-
-    StatusAgent -->|"uploads file"| BlobUploads
-    StatusAgent -->|"reads status"| Table
-
-    BlobUploads -->|"new blob event"| TriggerAgent
-    TriggerAgent -->|"creates run record"| Table
-    TriggerAgent -->|"publishes ExtractMessage"| SB_Extract
-
-    SB_Extract --> ExtractAgent
-    ExtractAgent -->|"CSV / Excel / JSON"| ExtractAgent
-    ExtractAgent -->|"PDF / Image"| DI
-    ExtractAgent -->|"infer schema"| OpenAI
-    ExtractAgent -->|"raw.parquet"| BlobProcessed
-    ExtractAgent -->|"publishes TransformMessage"| SB_Transform
-
-    SB_Transform --> TransformAgent
-    TransformAgent -->|"generate recipe"| OpenAI
-    TransformAgent -->|"transformed.parquet"| BlobProcessed
-    TransformAgent -->|"publishes ValidateMessage"| SB_Validate
-
-    SB_Validate --> ValidateAgent
-    ValidateAgent -->|"generate rules"| OpenAI
-    ValidateAgent -->|"batch duplicate check"| Search
-    ValidateAgent -->|"validated.parquet"| BlobProcessed
-    ValidateAgent -->|"publishes SaveMessage"| SB_Save
-
-    SB_Save --> SaveAgent
-    SaveAgent -->|"upsert documents"| Search
-    SaveAgent -->|"summary.json"| BlobProcessed
-    SaveAgent -->|"publishes ChartMessage"| SB_Charts
-
-    SB_Charts --> ChartAgent
-    ChartAgent -->|"recommend charts"| OpenAI
-    ChartAgent -->|"HTML + PNG charts"| BlobCharts
-    ChartAgent -->|"charts_manifest.json"| BlobProcessed
-
-    ExtractAgent & TransformAgent & ValidateAgent & SaveAgent & ChartAgent -->|"update status"| Table
-
-    UI -->|"load chart iframes"| BlobCharts
+flowchart TB
+ subgraph Interface["Entry & Status"]
+        API["<b>Azure Functions</b><br>Status Agent"]
+        DB[("<b>Table Storage</b><br>Run Ledger")]
+  end
+ subgraph Storage["Data Lake"]
+        RawData[/"Raw Uploads"/]
+        Results[/"Processed Parquet<br>&amp; Charts"/]
+  end
+ subgraph Core["ETL Pipeline"]
+        TriggerAgent{{"Blob Trigger"}}
+        Bus[["<b>Service Bus</b><br>Topic: etl-pipeline"]]
+        Workers["<b>ETL Workers</b><br>(Extract, Transform,<br>Validate, Save, Chart)"]
+  end
+ subgraph Intelligence["AI Services"]
+        AIService["Azure OpenAI<br>Doc Intelligence<br>AI Search"]
+  end
+    User(["👤 User (Browser)"]) -- "1. Upload" --> API
+    API -- Save --> RawData
+    API <-- Poll Status --> DB
+    RawData -- Event --> TriggerAgent
+    TriggerAgent -- Init --> DB
+    TriggerAgent -- Queue --> Bus
+    Bus <--> Workers
+    Workers <--> Intelligence
+    Workers -- Update --> DB
+    Workers -- Output --> Results
+    User -. "2. View Charts" .-> Results
 ```
 
 ---
