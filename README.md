@@ -40,55 +40,34 @@ No agent calls another directly. They only speak through messages — which mean
 ## Architecture
 
 ```mermaid
-graph TD
-    %% Define styles for simplified groups
-    classDef client fill:#f9f,stroke:#333,stroke-width:2px;
-    classDef api fill:#bbf,stroke:#333,stroke-width:2px;
-    classDef compute fill:#dfd,stroke:#333,stroke-width:2px;
-    classDef storage fill:#ff9,stroke:#333,stroke-width:2px;
-    classDef ai fill:#fdd,stroke:#333,stroke-width:2px;
-    classDef queue fill:#ddd,stroke:#333,stroke-width:1px,stroke-dasharray: 5 5;
-
-    %% --- THE CLIENT ---
-    User["👤 User\n(Browser UI)"]:::client
-
-    %% --- ENTERPRISE API / STATUS CONTROL ---
-    API_Agent["API/Status Agent\n(HTTP Functions)"]:::api
-    TableStorage["Table Storage\n(Run State Ledger)"]:::storage
-
-    %% --- PIPELINE LOGIC ---
-    ETL_Agents["ETL Workers\n(Extraction, Transform, Validation, Saving, Charting)"]:::compute
-    TriggerAgent["Pipeline Trigger\n(BlobTrigger)"]:::compute
-
-    %% --- THE "QUEUE" (Simplified Messaging) ---
-    Queue[/"Topic: etl-pipeline\n(Message Orchestration)"/ stroke-dasharray: 5 5;]:::queue
-
-    %% --- STORAGE ---
-    RawStorage["Blob: uploads"]:::storage
-    ProcessedStorage["Blob: processed &\ncharts"]:::storage
-
-    %% --- EXTERNAL AI/SEARCH SERVICES ---
-    AIServices["AI Services\n(OpenAI, Document Intelligence, Search)"]:::ai
-
-    %% --- USER & STATUS FLOW ---
-    User -->|"1. Drag-drop & Upload"| API_Agent
-    User <-->|"2. Polling / Check Status"| API_Agent
-    User <--|"3. Load Chart iFrames"| ProcessedStorage
-
-    API_Agent -.->|"Updates/Reads Status"| TableStorage
-    API_Agent -->|"Saves raw file"| RawStorage
-
-    %% --- PIPELINE TRIGGER FLOW ---
-    RawStorage -->|"new file"| TriggerAgent
-    TriggerAgent -->|"Initializes run record"| TableStorage
-    TriggerAgent -->|"Publishes 'Extract' Message"| Queue
-
-    %% --- PIPELINE EXECUTION FLOW ---
-    %% Combining subscriptions and agents for simplicity
-    Queue <-->|"Pulls next task /\nPublishes next task"| ETL_Agents
-    ETL_Agents <-->|"Calls AI/Search for\nInference & Matching"| AIServices
-    ETL_Agents -->|"Saves artifacts\n(Parquet, PNG, HTML)"| ProcessedStorage
-    ETL_Agents -.->|"Updates run progress"| TableStorage
+flowchart TB
+ subgraph Interface["Entry & Status"]
+        API["<b>Azure Functions</b><br>Status Agent"]
+        DB[("<b>Table Storage</b><br>Run Ledger")]
+  end
+ subgraph Storage["Data Lake"]
+        RawData[/"Raw Uploads"/]
+        Results[/"Processed Parquet<br>&amp; Charts"/]
+  end
+ subgraph Core["ETL Pipeline"]
+        TriggerAgent{{"Blob Trigger"}}
+        Bus[["<b>Service Bus</b><br>Topic: etl-pipeline"]]
+        Workers["<b>ETL Workers</b><br>(Extract, Transform,<br>Validate, Save, Chart)"]
+  end
+ subgraph Intelligence["AI Services"]
+        AIService["Azure OpenAI<br>Doc Intelligence<br>AI Search"]
+  end
+    User(["👤 User (Browser)"]) -- "1. Upload" --> API
+    API -- Save --> RawData
+    API <-- Poll Status --> DB
+    RawData -- Event --> TriggerAgent
+    TriggerAgent -- Init --> DB
+    TriggerAgent -- Queue --> Bus
+    Bus <--> Workers
+    Workers <--> Intelligence
+    Workers -- Update --> DB
+    Workers -- Output --> Results
+    User -. "2. View Charts" .-> Results
 ```
 
 ---
