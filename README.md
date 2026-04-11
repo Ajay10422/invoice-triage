@@ -1,83 +1,175 @@
-# Invoice Triage — Multi-Agent ETL Pipeline on Azure
+<div align="center">
 
-A multi-agent ETL pipeline that accepts invoice documents in any format (CSV, Excel, PDF, Word, JSON, images), processes them through a chain of AI agents, and produces clean data, a validation report, and interactive charts — all on Azure.
+# 🧾 Invoice Triage
+
+### Multi-Agent Invoice ETL Pipeline on Azure
+
+*Upload any invoice document. Six AI agents do the rest.*
+
+[![Azure Functions](https://img.shields.io/badge/Azure_Functions-Python_3.11-0062ad?logo=azurefunctions&logoColor=white)](https://learn.microsoft.com/en-us/azure/azure-functions/)
+[![Azure Service Bus](https://img.shields.io/badge/Azure_Service_Bus-Standard-0078d4?logo=microsoftazure&logoColor=white)](https://learn.microsoft.com/en-us/azure/service-bus-messaging/)
+[![OpenAI](https://img.shields.io/badge/Azure_OpenAI-GPT--4o--mini-412991?logo=openai&logoColor=white)](https://learn.microsoft.com/en-us/azure/ai-services/openai/)
+[![Bicep](https://img.shields.io/badge/IaC-Bicep-blue?logo=microsoftazure)](https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/)
+[![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 ---
 
-## What It Does
+**Drop in a CSV. Or a PDF. Or an image of a receipt.**  
+The pipeline extracts it, cleans it, validates it, indexes it, and hands you back interactive charts — all without writing a single line of transformation code.
 
-1. **Upload** any invoice document via a drag-and-drop web UI
-2. **Six agents** automatically process it in sequence over Azure Service Bus
-3. **Results** appear live in the UI: cleaned data, validation report, interactive charts
+</div>
+
+---
+
+## What's happening under the hood
+
+When you upload a file, six Azure Functions wake up one after another — each triggered by a message on a Service Bus topic. Every agent does one job, hands its output to the next, and updates a shared state ledger in Table Storage so the frontend can show you live progress.
 
 ```
-Upload → [Trigger] → [Extract] → [Transform] → [Validate] → [Save] → [Chart]
-                                                                  ↑
-                                                            Status polls here
+Your file → Blob Storage → Trigger → Extract → Transform → Validate → Save → Chart
+                                                                         ↕
+                                                               Table Storage (run state)
+                                                                         ↕
+                                                               Frontend polls /api/runs/{id}
 ```
 
-Each agent is an independent Azure Function. They communicate by passing messages through a Service Bus topic so no agent directly calls another — they're fully decoupled.
+No agent calls another directly. They only speak through messages — which means any agent can fail and retry independently without bringing the whole pipeline down.
 
 ---
 
 ## Architecture
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                     Frontend (Vanilla JS)                    │
-│          Drag-drop upload  •  Live progress  •  Charts       │
-└──────────────────────┬──────────────────────────────────────┘
-                       │ HTTP
-              ┌────────▼────────┐
-              │  Status Agent   │  ← GET /api/runs/{id}
-              │  (HttpTrigger)  │     POST /api/runs (upload)
-              └────────┬────────┘
-                       │
-              ┌────────▼────────┐
-              │  Trigger Agent  │  ← BlobTrigger (uploads container)
-              └────────┬────────┘
-                       │ Service Bus Topic: etl-pipeline
-        ┌──────────────┼──────────────┐
-        ▼              ▼              ▼
-   [extract]      [transform]    [validate]     ← subscriptions
-        │              │              │
-        └──────────────┼──────────────┘
-                       ▼
-                   [save] → Azure AI Search
-                       │
-                   [charts] → Blob Storage (HTML + PNG)
-```
+```mermaid
+flowchart TD
+    User(["👤 User\n(Browser)"])
 
-**State ledger:** Azure Table Storage tracks every run's status so the frontend can poll it.
+    subgraph Frontend["Frontend — Vanilla JS"]
+        UI["Drag-drop Upload\nLive Progress\nInteractive Charts"]
+    end
+
+    subgraph AzureFunctions["Azure Functions — one app per agent"]
+        StatusAgent["Status Agent\nHttpTrigger\nPOST /api/runs\nGET /api/runs/{id}"]
+        TriggerAgent["Trigger Agent\nBlobTrigger\nuploads container"]
+        ExtractAgent["Extract Agent\nServiceBusTrigger\nsubscription: extract"]
+        TransformAgent["Transform Agent\nServiceBusTrigger\nsubscription: transform"]
+        ValidateAgent["Validate Agent\nServiceBusTrigger\nsubscription: validate"]
+        SaveAgent["Save Agent\nServiceBusTrigger\nsubscription: save"]
+        ChartAgent["Chart Agent\nServiceBusTrigger\nsubscription: charts"]
+    end
+
+    subgraph ServiceBus["Azure Service Bus — Topic: etl-pipeline"]
+        SB_Extract["Subscription: extract\nSQL filter: AgentTarget = 'extract'"]
+        SB_Transform["Subscription: transform\nSQL filter: AgentTarget = 'transform'"]
+        SB_Validate["Subscription: validate\nSQL filter: AgentTarget = 'validate'"]
+        SB_Save["Subscription: save\nSQL filter: AgentTarget = 'save'"]
+        SB_Charts["Subscription: charts\nSQL filter: AgentTarget = 'charts'"]
+    end
+
+    subgraph Storage["Azure Storage"]
+        BlobUploads["Blob: uploads\n(raw documents)"]
+        BlobProcessed["Blob: processed\n(Parquet files)"]
+        BlobCharts["Blob: charts\n(HTML + PNG)"]
+        Table["Table: pipelinruns\n(run state ledger)"]
+    end
+
+    subgraph AIServices["AI Services"]
+        OpenAI["Azure OpenAI\ngpt-4o-mini\nSchema · Transforms · Rules"]
+        DI["Document Intelligence\nprebuilt-invoice\nprebuilt-layout\nprebuilt-read"]
+        Search["Azure AI Search\nInvoice index\nDuplicate detection"]
+    end
+
+    User -->|"drag & drop"| UI
+    UI -->|"POST /api/runs\n(multipart upload)"| StatusAgent
+    UI -->|"GET /api/runs/{id}\nevery 3s"| StatusAgent
+
+    StatusAgent -->|"uploads file"| BlobUploads
+    StatusAgent -->|"reads status"| Table
+
+    BlobUploads -->|"new blob event"| TriggerAgent
+    TriggerAgent -->|"creates run record"| Table
+    TriggerAgent -->|"publishes ExtractMessage"| SB_Extract
+
+    SB_Extract --> ExtractAgent
+    ExtractAgent -->|"CSV / Excel / JSON"| ExtractAgent
+    ExtractAgent -->|"PDF / Image"| DI
+    ExtractAgent -->|"infer schema"| OpenAI
+    ExtractAgent -->|"raw.parquet"| BlobProcessed
+    ExtractAgent -->|"publishes TransformMessage"| SB_Transform
+
+    SB_Transform --> TransformAgent
+    TransformAgent -->|"generate recipe"| OpenAI
+    TransformAgent -->|"transformed.parquet"| BlobProcessed
+    TransformAgent -->|"publishes ValidateMessage"| SB_Validate
+
+    SB_Validate --> ValidateAgent
+    ValidateAgent -->|"generate rules"| OpenAI
+    ValidateAgent -->|"batch duplicate check"| Search
+    ValidateAgent -->|"validated.parquet"| BlobProcessed
+    ValidateAgent -->|"publishes SaveMessage"| SB_Save
+
+    SB_Save --> SaveAgent
+    SaveAgent -->|"upsert documents"| Search
+    SaveAgent -->|"summary.json"| BlobProcessed
+    SaveAgent -->|"publishes ChartMessage"| SB_Charts
+
+    SB_Charts --> ChartAgent
+    ChartAgent -->|"recommend charts"| OpenAI
+    ChartAgent -->|"HTML + PNG charts"| BlobCharts
+    ChartAgent -->|"charts_manifest.json"| BlobProcessed
+
+    ExtractAgent & TransformAgent & ValidateAgent & SaveAgent & ChartAgent -->|"update status"| Table
+
+    UI -->|"load chart iframes"| BlobCharts
+```
 
 ---
 
-## Supported Document Types
+## How Each Agent Thinks
 
-| Format | How it's parsed |
-|--------|----------------|
-| CSV / TSV | pandas `read_csv` with auto encoding detection |
-| Excel (xlsx, xls) | pandas `read_excel` — all sheets merged |
-| JSON | `json_normalize` with common wrapper key detection |
-| PDF | Azure Document Intelligence (`prebuilt-invoice` → `prebuilt-layout` → `prebuilt-read`) |
-| Word (docx) | python-docx — tables first, paragraphs as fallback |
-| Images (jpg, png, tiff, bmp) | Azure Document Intelligence |
+### Trigger Agent
+Wakes up the moment a file lands in the `uploads` blob container. It reads the `x-prompt` metadata tag (your natural language instruction), generates a `run_id`, writes the initial run record to Table Storage, and fires the first Service Bus message. It never touches the file itself.
+
+### Extract Agent
+The most format-aware agent. It looks at the file extension first, then falls back to magic-byte detection (the first 8 bytes of any file reliably identify its true type). For structured files (CSV, Excel, JSON, Word tables) it goes straight to pandas. For PDFs and images it calls Azure Document Intelligence with a three-model fallback chain:
+
+```
+prebuilt-invoice  →  structured field extraction (vendor, line items, totals)
+       ↓ (if empty)
+prebuilt-layout   →  generic table extraction from any document
+       ↓ (if empty)
+prebuilt-read     →  raw text lines as last resort
+```
+
+After parsing, it sends a 10-row sample to Azure OpenAI to infer the semantic schema — which columns mean what, what domain this data belongs to. The result is a `DataSchema` object that travels with every message from this point forward.
+
+### Transform Agent
+Receives the schema and asks GPT to design a transformation recipe — a JSON list of operation names selected from a hardcoded allow-list. Python then executes those operations deterministically: column renames, type coercions, date normalisation, currency standardisation. **GPT never runs code. It only picks names.**
+
+### Validate Agent
+Generates validation rules the same way — JSON selecting from a fixed set of rule types (`not_null`, `range`, `regex`, `unique`, `allowed_values`, `positive_number`, `date_not_future`). It then runs a **single batch query** against AI Search to flag duplicates across the entire dataset (one HTTP call for up to 50 invoice IDs, not one call per row). Rows that fail rules go to a rejected set; the rest proceed.
+
+### Save Agent
+Upserts the clean rows into AI Search for future deduplication and querying. Writes a `summary.json` to blob storage, marks the run `COMPLETED` in Table Storage, then publishes to the chart subscription — concurrently with the frontend already showing the user their results.
+
+### Chart Agent
+Asks GPT which charts make sense for this data and schema (bar, line, pie, scatter, heatmap). Renders each chart as a self-contained HTML file (interactive, using Plotly CDN) and a static PNG (via kaleido). Both land in the `charts` blob container. The frontend embeds the HTML in iframes.
 
 ---
 
-## Azure Services Used
+## Supported File Types
 
-| Service | Purpose |
-|---------|---------|
-| Azure Functions (Python 3.11) | One function app per agent |
-| Azure Service Bus (Standard) | Message routing between agents via topic + subscriptions |
-| Azure Blob Storage | Incoming documents, Parquet intermediates, chart outputs |
-| Azure Table Storage | Run state ledger (status, row counts, chart URLs) |
-| Azure AI Search | Duplicate detection + full-text search over processed invoices |
-| Azure Document Intelligence | PDF and image parsing |
-| Azure OpenAI | Schema inference, transformation recipe generation, validation rules |
-| Application Insights | Distributed tracing across all agents |
-| Key Vault | Secret storage (production) |
+| Format | Parser | Notes |
+|--------|--------|-------|
+| `.csv` | pandas + chardet | Auto-detects encoding (UTF-8, Latin-1, etc.) |
+| `.tsv` / `.txt` | pandas | Tab-separated |
+| `.xlsx` | pandas + openpyxl | All sheets merged with `_sheet_name` column |
+| `.xls` | pandas + xlrd | Legacy Excel format |
+| `.json` | pandas + json_normalize | Handles nested JSON and common wrapper keys |
+| `.pdf` | Azure Document Intelligence | 3-model fallback chain |
+| `.docx` | python-docx | Largest table wins; paragraphs as fallback |
+| `.jpg` `.png` `.tiff` `.bmp` | Azure Document Intelligence | Same fallback chain as PDF |
+
+Files without extensions are identified by their magic bytes (first 8 bytes).
 
 ---
 
@@ -85,191 +177,287 @@ Each agent is an independent Azure Function. They communicate by passing message
 
 ```
 invoice-triage/
-├── agents/
-│   ├── trigger_agent/      # BlobTrigger — starts the pipeline on upload
-│   ├── extract_agent/      # Parses any document format → Parquet
-│   ├── transform_agent/    # Cleans and normalises data via LLM recipe
-│   ├── validate_agent/     # Applies validation rules, flags duplicates
-│   ├── save_agent/         # Upserts to AI Search, writes summary JSON
-│   ├── chart_agent/        # Generates Plotly charts (HTML + PNG)
-│   └── status_agent/       # HTTP API for frontend polling
-├── shared/
-│   ├── config.py           # All env var config in one place
-│   ├── models.py           # Pydantic message contracts between agents
-│   ├── blob_client.py      # Blob Storage helpers
-│   ├── table_client.py     # Table Storage run-state helpers
-│   ├── servicebus_client.py# Service Bus publish/consume helpers
-│   ├── search_client.py    # AI Search helpers (batch duplicate detection)
-│   └── openai_client.py    # Azure OpenAI client singleton
+│
+├── agents/                         # One folder per agent
+│   ├── trigger_agent/
+│   │   ├── function.json           # Binding: BlobTrigger on uploads/*
+│   │   └── handler.py
+│   ├── extract_agent/
+│   │   ├── function.json           # Binding: ServiceBusTrigger subscription=extract
+│   │   ├── handler.py
+│   │   ├── document_parser.py      # Multi-format dispatcher
+│   │   └── schema_inferrer.py      # OpenAI schema inference
+│   ├── transform_agent/
+│   │   ├── handler.py
+│   │   ├── recipe_generator.py     # OpenAI → transformation recipe JSON
+│   │   └── transformations.py      # Deterministic operation dispatcher
+│   ├── validate_agent/
+│   │   ├── handler.py
+│   │   ├── rule_generator.py       # OpenAI → validation rule JSON
+│   │   └── rule_executor.py        # Deterministic rule runner
+│   ├── save_agent/
+│   │   ├── handler.py
+│   │   └── search_uploader.py      # AI Search upsert with batching
+│   ├── chart_agent/
+│   │   ├── handler.py
+│   │   ├── chart_recommender.py    # OpenAI → chart spec JSON
+│   │   └── chart_renderer.py       # Plotly HTML + PNG rendering
+│   └── status_agent/
+│       ├── function.json           # Binding: HttpTrigger
+│       └── handler.py              # Upload endpoint + status polling
+│
+├── shared/                         # Shared utilities (no Azure Functions code here)
+│   ├── config.py                   # All env vars in one place with clear errors
+│   ├── models.py                   # Pydantic message contracts + PipelineStatus
+│   ├── blob_client.py              # Upload/download helpers (cached SDK client)
+│   ├── table_client.py             # Run state read/write (cached SDK client)
+│   ├── servicebus_client.py        # Publish messages with AgentTarget property
+│   ├── search_client.py            # Batch duplicate detection + index operations
+│   ├── openai_client.py            # Cached Azure OpenAI client
+│   ├── keyvault_client.py          # Key Vault secret retrieval
+│   └── telemetry.py                # Application Insights configuration
+│
 ├── frontend/
-│   ├── index.html          # Single-page app (no framework, no build step)
-│   ├── app.js              # Drag-drop upload, status polling, chart display
-│   └── styles.css          # Dark theme, responsive layout
+│   ├── index.html                  # Three-section SPA: upload → progress → results
+│   ├── app.js                      # Drag-drop, FormData upload, polling, charts
+│   └── styles.css                  # Dark theme, CSS variables, responsive grid
+│
 ├── infra/
-│   ├── main.bicep          # Root Bicep template — deploys everything
-│   └── modules/            # Storage, Service Bus, Search, Functions, etc.
+│   ├── main.bicep                  # Root template — deploy everything in one command
+│   └── modules/
+│       ├── storage.bicep           # Storage account + 3 containers + Table
+│       ├── servicebus.bicep        # Namespace + topic + subscriptions + SQL filters
+│       ├── search.bicep            # AI Search service + index schema
+│       ├── functions.bicep         # App Service Plan + 7 Function Apps
+│       ├── appinsights.bicep       # Application Insights + Log Analytics workspace
+│       └── keyvault.bicep          # Key Vault
+│
 ├── scripts/
-│   ├── create_search_index.py  # One-time: create the AI Search index
-│   └── upload_test_csv.py      # Dev helper: upload a file to trigger pipeline
+│   ├── create_search_index.py      # One-time: create the invoices index in AI Search
+│   └── upload_test_csv.py          # Dev helper: upload any file to trigger the pipeline
+│
 ├── tests/
-│   ├── unit/               # Unit tests for chart renderer, rule executor, etc.
-│   └── integration/        # End-to-end pipeline test
-├── host.json               # Functions runtime config (retry policy, Service Bus)
-├── requirements.txt        # Python dependencies
-└── local.settings.json     # Local dev settings (gitignored — never commit)
+│   ├── unit/                       # Pure-Python tests (no Azure needed)
+│   │   ├── test_chart_renderer.py
+│   │   ├── test_rule_executor.py
+│   │   ├── test_schema_inferrer.py
+│   │   └── test_transformations.py
+│   ├── integration/
+│   │   └── test_full_pipeline.py   # End-to-end test against real Azure resources
+│   └── fixtures/
+│       └── sample_invoices.csv
+│
+├── host.json                       # Functions runtime: retry policy, Service Bus options
+├── requirements.txt
+└── local.settings.json             # ← gitignored, never commit this
 ```
 
 ---
 
-## Prerequisites
+## Getting Started
+
+### Prerequisites
 
 - Python 3.11+
 - [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli)
 - [Azure Functions Core Tools v4](https://learn.microsoft.com/en-us/azure/azure-functions/functions-run-local)
 - An Azure subscription
 
----
-
-## Local Setup
+### Clone and install
 
 ```bash
 git clone https://github.com/Ajay10422/invoice-triage
 cd invoice-triage
 
 python -m venv .venv
-.venv\Scripts\activate        # Windows
-# source .venv/bin/activate   # Mac/Linux
+.venv\Scripts\activate          # Windows
+# source .venv/bin/activate     # Mac / Linux
 
 pip install -r requirements.txt
 ```
-
-Copy `.env.example` to `local.settings.json` and fill in your values (see **Configuration** below).
 
 ---
 
 ## Deploy to Azure
 
-### 1 — Log in and create a resource group
+### Step 1 — Log in
 
 ```powershell
 az login
-az group create --name invoice-triage-rg --location westus2
+az account show  # confirm you're on the right subscription
 ```
 
-### 2 — Deploy all infrastructure with Bicep (~5 min)
+### Step 2 — Create resource group and deploy infrastructure
 
 ```powershell
+az group create --name invoice-triage-rg --location westus2
+
 az deployment group create `
   --resource-group invoice-triage-rg `
   --template-file infra/main.bicep `
   --parameters baseName=invoicetriage environment=dev
 ```
 
-This creates: Storage (with containers + table), Service Bus (topic + subscriptions + SQL filters), AI Search, App Insights, Key Vault, and all 7 Function Apps on a single App Service Plan.
+This single command creates everything: Storage (with containers + Table), Service Bus (topic + subscriptions + SQL filters), AI Search, App Insights, Key Vault, and all 7 Function Apps.
 
-### 3 — Create manually in the Portal (require quota approval)
+### Step 3 — Create in the Portal (require quota approval)
 
-- **Azure OpenAI** — deploy `gpt-4o-mini` in the same region
-- **Document Intelligence** — Free tier (F0) is enough for testing
+Two services need manual creation because they require subscription-level quota:
 
-### 4 — Get connection strings
+**Azure OpenAI**
+- Portal → Create → "Azure OpenAI" → Region: West US 2
+- After deploy → Model Deployments → Deploy `gpt-4o-mini`, name it `gpt-4o-mini`
+- Copy the **endpoint** and **Key 1** from Keys and Endpoint
+
+**Document Intelligence**
+- Portal → Create → "Document Intelligence" → Free tier (F0) → Region: West US 2
+- Copy the **endpoint** and **Key 1**
+
+### Step 4 — Pull the generated connection strings
 
 ```powershell
-az storage account show-connection-string --name <storage-name> --resource-group invoice-triage-rg -o tsv
-az servicebus namespace authorization-rule keys list --resource-group invoice-triage-rg --namespace-name <bus-name> --name PipelineAgents --query primaryConnectionString -o tsv
-az search admin-key show --resource-group invoice-triage-rg --service-name <search-name> --query primaryKey -o tsv
+# Storage
+az storage account show-connection-string \
+  --name invoicetriagedevsa --resource-group invoice-triage-rg -o tsv
+
+# Service Bus
+az servicebus namespace authorization-rule keys list \
+  --resource-group invoice-triage-rg \
+  --namespace-name invoicetriage-dev-bus \
+  --name PipelineAgents --query primaryConnectionString -o tsv
+
+# AI Search admin key
+az search admin-key show \
+  --resource-group invoice-triage-rg \
+  --service-name invoicetriage-dev-search --query primaryKey -o tsv
 ```
 
-### 5 — Create the search index
+Fill these into `local.settings.json` (use `.env.example` as a template).
+
+### Step 5 — Create the search index
 
 ```powershell
 python scripts/create_search_index.py
 ```
 
-### 6 — Deploy the function code
+### Step 6 — Deploy the function code
 
 ```powershell
-func azure functionapp publish invoicetriage-dev-trigger --python
-func azure functionapp publish invoicetriage-dev-extract --python
-func azure functionapp publish invoicetriage-dev-transform --python
-func azure functionapp publish invoicetriage-dev-validate --python
-func azure functionapp publish invoicetriage-dev-save --python
-func azure functionapp publish invoicetriage-dev-chart --python
-func azure functionapp publish invoicetriage-dev-status --python
+$agents = "trigger","extract","transform","validate","save","chart","status"
+foreach ($a in $agents) {
+    func azure functionapp publish "invoicetriage-dev-$a" --python
+}
 ```
 
 ---
 
 ## Testing the Pipeline
 
-Upload a file and watch the pipeline run:
-
 ```powershell
 python scripts/upload_test_csv.py `
   --file tests/fixtures/sample_invoices.csv `
-  --prompt "Normalize vendor names, convert amounts to USD, flag duplicates"
+  --prompt "Normalize vendor names, convert amounts to USD, flag invoices over 50000"
 ```
 
-Open the frontend (`frontend/index.html`) in a browser and watch the stages progress live.
+Open `frontend/index.html` in a browser to watch the stages update live.
+
+You can also upload any PDF, Excel, Word, or image file:
+
+```powershell
+python scripts/upload_test_csv.py --file invoice.pdf --prompt "Extract line items and flag duplicates"
+```
 
 ---
 
-## Configuration
+## Configuration Reference
 
-All settings go in `local.settings.json` for local dev and in each Function App's **Application Settings** for Azure.
+All settings live in `local.settings.json` for local dev and in each Function App's **Application Settings** on Azure.
 
-| Setting | Description |
-|---------|-------------|
-| `STORAGE_CONNECTION_STRING` | Azure Storage connection string |
-| `STORAGE_ACCOUNT_NAME` | Storage account name |
-| `SERVICEBUS_CONNECTION_STRING` | Service Bus connection string |
-| `SERVICEBUS_NAMESPACE` | Service Bus namespace name (without `.servicebus.windows.net`) |
-| `SERVICEBUS_TOPIC` | Topic name — default: `etl-pipeline` |
-| `AZURE_OPENAI_ENDPOINT` | Azure OpenAI endpoint URL |
-| `AZURE_OPENAI_KEY` | Azure OpenAI API key |
-| `AZURE_OPENAI_DEPLOYMENT` | Model deployment name — default: `gpt-4o-mini` |
-| `AZURE_OPENAI_API_VERSION` | API version — default: `2024-08-01-preview` |
-| `AZURE_SEARCH_ENDPOINT` | AI Search endpoint URL |
-| `AZURE_SEARCH_KEY` | AI Search admin key |
-| `AZURE_SEARCH_INDEX` | Index name — default: `invoices` |
-| `DOCUMENT_INTELLIGENCE_ENDPOINT` | Document Intelligence endpoint URL |
-| `DOCUMENT_INTELLIGENCE_KEY` | Document Intelligence API key |
-| `TABLE_NAME` | Table Storage table name — default: `pipelinruns` |
-| `VALIDATION_PASS_THRESHOLD` | Fraction of rows that must pass validation — default: `0.80` |
-| `MAX_SAMPLE_ROWS` | Rows sent to OpenAI for schema inference — default: `10` |
-| `CHART_SAS_EXPIRY_HOURS` | SAS URL validity for chart blobs — default: `1` |
+| Setting | Required | Default | Description |
+|---------|----------|---------|-------------|
+| `STORAGE_CONNECTION_STRING` | ✅ | — | Full Azure Storage connection string |
+| `STORAGE_ACCOUNT_NAME` | ✅ | — | Storage account name |
+| `UPLOADS_CONTAINER` | | `uploads` | Container for incoming files |
+| `PROCESSED_CONTAINER` | | `processed` | Container for Parquet intermediates |
+| `CHARTS_CONTAINER` | | `charts` | Container for rendered charts |
+| `SERVICEBUS_CONNECTION_STRING` | ✅ | — | Service Bus connection string |
+| `SERVICEBUS_NAMESPACE` | ✅ | — | Namespace name (without `.servicebus.windows.net`) |
+| `SERVICEBUS_TOPIC` | | `etl-pipeline` | Topic name |
+| `AZURE_OPENAI_ENDPOINT` | ✅ | — | Azure OpenAI endpoint URL |
+| `AZURE_OPENAI_KEY` | ✅ | — | Azure OpenAI API key |
+| `AZURE_OPENAI_DEPLOYMENT` | | `gpt-4o-mini` | Model deployment name — change to swap models |
+| `AZURE_OPENAI_API_VERSION` | | `2024-08-01-preview` | OpenAI API version |
+| `AZURE_SEARCH_ENDPOINT` | ✅ | — | AI Search endpoint URL |
+| `AZURE_SEARCH_KEY` | ✅ | — | AI Search admin key |
+| `AZURE_SEARCH_INDEX` | | `invoices` | Index name |
+| `DOCUMENT_INTELLIGENCE_ENDPOINT` | ✅ | — | Document Intelligence endpoint |
+| `DOCUMENT_INTELLIGENCE_KEY` | ✅ | — | Document Intelligence API key |
+| `TABLE_NAME` | | `pipelinruns` | Table Storage table for run state |
+| `VALIDATION_PASS_THRESHOLD` | | `0.80` | Minimum pass rate to continue pipeline |
+| `MAX_SAMPLE_ROWS` | | `10` | Rows sent to OpenAI for schema inference |
+| `CHART_SAS_EXPIRY_HOURS` | | `1` | SAS URL lifetime for chart blobs |
+| `APPLICATIONINSIGHTS_CONNECTION_STRING` | | — | App Insights telemetry |
 
-> **Switching models:** Change `AZURE_OPENAI_DEPLOYMENT` to any model you have deployed (e.g. `gpt-4o`, `gpt-4-turbo`) — no code changes needed.
+> **Swapping models:** Set `AZURE_OPENAI_DEPLOYMENT` to any deployment you have (`gpt-4o`, `gpt-4-turbo`, etc.). No code changes needed.
 
 ---
 
-## Cost Estimate (West US 2)
+## Cost Estimate
 
-| Resource | SKU | ~Cost/month |
-|----------|-----|-------------|
-| App Service Plan (all 7 apps) | B1 | $13 |
+Running in West US 2 with the free AI Search tier:
+
+| Resource | SKU | ~$/month |
+|----------|-----|----------|
+| App Service Plan (hosts all 7 apps) | B1 Linux | $13 |
 | Service Bus | Standard | $10 |
-| AI Search | Free | $0 |
-| Storage | Standard LRS | < $1 |
-| App Insights | Pay-per-use | < $2 |
+| Azure AI Search | Free | $0 |
+| Storage (Blob + Table) | Standard LRS | < $1 |
+| Application Insights | Pay-per-use | < $2 |
 | Azure OpenAI (gpt-4o-mini) | Pay-per-use | < $2 |
 | Document Intelligence | Free F0 | $0 |
 | **Total** | | **~$28/month** |
 
-To avoid idle costs when not testing:
+**Save money when not testing:**
 ```powershell
 az group delete --name invoice-triage-rg --yes
 ```
-Re-deploy with the Bicep command in Step 2 when needed (~5 min).
+Re-deploy in ~5 minutes when you need it again — the Bicep handles everything.
 
 ---
 
-## How the Agents Communicate
+## Key Design Decisions
 
-Each agent publishes a message to the same Service Bus **topic** (`etl-pipeline`) with a custom property `AgentTarget` set to the name of the next agent. Each subscription has a **SQL filter** that only delivers messages where `AgentTarget` matches — so the extract subscription only receives `AgentTarget = 'extract'` messages, and so on. No agent needs to know the address of the next one.
+**Why Service Bus topics instead of queues?**
+Topics with SQL filters let all agents share one topic while still receiving only their own messages. Adding a new agent means adding one subscription — nothing else changes.
+
+**Why Parquet between agents?**
+Parquet preserves column types (integers stay integers, dates stay dates) across agent boundaries. JSON would lose that. It's also much smaller than CSV for large datasets.
+
+**Why is LLM output never executed directly?**
+GPT returns JSON that selects from hardcoded allow-lists of operation names. Python dispatchers map those names to actual pandas and validation code. There is no `eval()` or `exec()` anywhere — the LLM acts as a planner, not an executor.
+
+**Why `@lru_cache` on every Azure SDK client?**
+Azure SDK clients maintain TCP/TLS/AMQP connection pools. Creating one per function invocation throws that away. The `@lru_cache` on zero-argument factory functions makes each client a process-lifetime singleton — warm invocations skip connection setup entirely.
 
 ---
 
-## LLM Safety
+## Azure Services — Learning Resources
 
-GPT never executes arbitrary code. It returns JSON selecting operation names from hardcoded allow-lists. Python dispatchers map those names to actual pandas/validation logic. There is no `eval()` or `exec()` anywhere in the codebase.
+| Service | Official Docs |
+|---------|--------------|
+| Azure Functions (Python) | [learn.microsoft.com/azure/azure-functions/functions-reference-python](https://learn.microsoft.com/en-us/azure/azure-functions/functions-reference-python) |
+| Azure Service Bus | [learn.microsoft.com/azure/service-bus-messaging](https://learn.microsoft.com/en-us/azure/service-bus-messaging/) |
+| Azure Blob Storage | [learn.microsoft.com/azure/storage/blobs](https://learn.microsoft.com/en-us/azure/storage/blobs/) |
+| Azure Table Storage | [learn.microsoft.com/azure/storage/tables](https://learn.microsoft.com/en-us/azure/storage/tables/) |
+| Azure AI Search | [learn.microsoft.com/azure/search](https://learn.microsoft.com/en-us/azure/search/) |
+| Azure Document Intelligence | [learn.microsoft.com/azure/ai-services/document-intelligence](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/) |
+| Azure OpenAI | [learn.microsoft.com/azure/ai-services/openai](https://learn.microsoft.com/en-us/azure/ai-services/openai/) |
+| Bicep | [learn.microsoft.com/azure/azure-resource-manager/bicep](https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/) |
+
+---
+
+<div align="center">
+
+Built with Azure Functions · Service Bus · OpenAI · Bicep
+
+</div>
