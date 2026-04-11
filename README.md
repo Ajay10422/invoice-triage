@@ -40,86 +40,55 @@ No agent calls another directly. They only speak through messages — which mean
 ## Architecture
 
 ```mermaid
-flowchart TD
-    User(["👤 User\n(Browser)"])
+graph TD
+    %% Define styles for simplified groups
+    classDef client fill:#f9f,stroke:#333,stroke-width:2px;
+    classDef api fill:#bbf,stroke:#333,stroke-width:2px;
+    classDef compute fill:#dfd,stroke:#333,stroke-width:2px;
+    classDef storage fill:#ff9,stroke:#333,stroke-width:2px;
+    classDef ai fill:#fdd,stroke:#333,stroke-width:2px;
+    classDef queue fill:#ddd,stroke:#333,stroke-width:1px,stroke-dasharray: 5 5;
 
-    subgraph Frontend["Frontend — Vanilla JS"]
-        UI["Drag-drop Upload\nLive Progress\nInteractive Charts"]
-    end
+    %% --- THE CLIENT ---
+    User["👤 User\n(Browser UI)"]:::client
 
-    subgraph AzureFunctions["Azure Functions — one app per agent"]
-        StatusAgent["Status Agent\nHttpTrigger\nPOST /api/runs\nGET /api/runs/{id}"]
-        TriggerAgent["Trigger Agent\nBlobTrigger\nuploads container"]
-        ExtractAgent["Extract Agent\nServiceBusTrigger\nsubscription: extract"]
-        TransformAgent["Transform Agent\nServiceBusTrigger\nsubscription: transform"]
-        ValidateAgent["Validate Agent\nServiceBusTrigger\nsubscription: validate"]
-        SaveAgent["Save Agent\nServiceBusTrigger\nsubscription: save"]
-        ChartAgent["Chart Agent\nServiceBusTrigger\nsubscription: charts"]
-    end
+    %% --- ENTERPRISE API / STATUS CONTROL ---
+    API_Agent["API/Status Agent\n(HTTP Functions)"]:::api
+    TableStorage["Table Storage\n(Run State Ledger)"]:::storage
 
-    subgraph ServiceBus["Azure Service Bus — Topic: etl-pipeline"]
-        SB_Extract["Subscription: extract\nSQL filter: AgentTarget = 'extract'"]
-        SB_Transform["Subscription: transform\nSQL filter: AgentTarget = 'transform'"]
-        SB_Validate["Subscription: validate\nSQL filter: AgentTarget = 'validate'"]
-        SB_Save["Subscription: save\nSQL filter: AgentTarget = 'save'"]
-        SB_Charts["Subscription: charts\nSQL filter: AgentTarget = 'charts'"]
-    end
+    %% --- PIPELINE LOGIC ---
+    ETL_Agents["ETL Workers\n(Extraction, Transform, Validation, Saving, Charting)"]:::compute
+    TriggerAgent["Pipeline Trigger\n(BlobTrigger)"]:::compute
 
-    subgraph Storage["Azure Storage"]
-        BlobUploads["Blob: uploads\n(raw documents)"]
-        BlobProcessed["Blob: processed\n(Parquet files)"]
-        BlobCharts["Blob: charts\n(HTML + PNG)"]
-        Table["Table: pipelinruns\n(run state ledger)"]
-    end
+    %% --- THE "QUEUE" (Simplified Messaging) ---
+    Queue[/"Topic: etl-pipeline\n(Message Orchestration)"/ stroke-dasharray: 5 5;]:::queue
 
-    subgraph AIServices["AI Services"]
-        OpenAI["Azure OpenAI\ngpt-4o-mini\nSchema · Transforms · Rules"]
-        DI["Document Intelligence\nprebuilt-invoice\nprebuilt-layout\nprebuilt-read"]
-        Search["Azure AI Search\nInvoice index\nDuplicate detection"]
-    end
+    %% --- STORAGE ---
+    RawStorage["Blob: uploads"]:::storage
+    ProcessedStorage["Blob: processed &\ncharts"]:::storage
 
-    User -->|"drag & drop"| UI
-    UI -->|"POST /api/runs\n(multipart upload)"| StatusAgent
-    UI -->|"GET /api/runs/{id}\nevery 3s"| StatusAgent
+    %% --- EXTERNAL AI/SEARCH SERVICES ---
+    AIServices["AI Services\n(OpenAI, Document Intelligence, Search)"]:::ai
 
-    StatusAgent -->|"uploads file"| BlobUploads
-    StatusAgent -->|"reads status"| Table
+    %% --- USER & STATUS FLOW ---
+    User -->|"1. Drag-drop & Upload"| API_Agent
+    User <-->|"2. Polling / Check Status"| API_Agent
+    User <--|"3. Load Chart iFrames"| ProcessedStorage
 
-    BlobUploads -->|"new blob event"| TriggerAgent
-    TriggerAgent -->|"creates run record"| Table
-    TriggerAgent -->|"publishes ExtractMessage"| SB_Extract
+    API_Agent -.->|"Updates/Reads Status"| TableStorage
+    API_Agent -->|"Saves raw file"| RawStorage
 
-    SB_Extract --> ExtractAgent
-    ExtractAgent -->|"CSV / Excel / JSON"| ExtractAgent
-    ExtractAgent -->|"PDF / Image"| DI
-    ExtractAgent -->|"infer schema"| OpenAI
-    ExtractAgent -->|"raw.parquet"| BlobProcessed
-    ExtractAgent -->|"publishes TransformMessage"| SB_Transform
+    %% --- PIPELINE TRIGGER FLOW ---
+    RawStorage -->|"new file"| TriggerAgent
+    TriggerAgent -->|"Initializes run record"| TableStorage
+    TriggerAgent -->|"Publishes 'Extract' Message"| Queue
 
-    SB_Transform --> TransformAgent
-    TransformAgent -->|"generate recipe"| OpenAI
-    TransformAgent -->|"transformed.parquet"| BlobProcessed
-    TransformAgent -->|"publishes ValidateMessage"| SB_Validate
-
-    SB_Validate --> ValidateAgent
-    ValidateAgent -->|"generate rules"| OpenAI
-    ValidateAgent -->|"batch duplicate check"| Search
-    ValidateAgent -->|"validated.parquet"| BlobProcessed
-    ValidateAgent -->|"publishes SaveMessage"| SB_Save
-
-    SB_Save --> SaveAgent
-    SaveAgent -->|"upsert documents"| Search
-    SaveAgent -->|"summary.json"| BlobProcessed
-    SaveAgent -->|"publishes ChartMessage"| SB_Charts
-
-    SB_Charts --> ChartAgent
-    ChartAgent -->|"recommend charts"| OpenAI
-    ChartAgent -->|"HTML + PNG charts"| BlobCharts
-    ChartAgent -->|"charts_manifest.json"| BlobProcessed
-
-    ExtractAgent & TransformAgent & ValidateAgent & SaveAgent & ChartAgent -->|"update status"| Table
-
-    UI -->|"load chart iframes"| BlobCharts
+    %% --- PIPELINE EXECUTION FLOW ---
+    %% Combining subscriptions and agents for simplicity
+    Queue <-->|"Pulls next task /\nPublishes next task"| ETL_Agents
+    ETL_Agents <-->|"Calls AI/Search for\nInference & Matching"| AIServices
+    ETL_Agents -->|"Saves artifacts\n(Parquet, PNG, HTML)"| ProcessedStorage
+    ETL_Agents -.->|"Updates run progress"| TableStorage
 ```
 
 ---
