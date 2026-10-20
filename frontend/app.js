@@ -1,5 +1,5 @@
 /**
- * Invoice Triage — Frontend Application
+ * AI Document ETL Pipeline — Frontend Application
  * Vanilla JS, no build step, no dependencies.
  * Calls the Status Agent REST API to upload, poll, and display results.
  */

@@ -1,10 +1,10 @@
 <div align="center">
 
-# 🧾 Invoice Triage
+# AI Document ETL Pipeline
 
-### Multi-Agent Invoice ETL Pipeline on Azure
+### LLM-assisted ETL on Azure
 
-*Upload any invoice document. Six AI agents do the rest.*
+*Invoice processing is the current reference use case.*
 
 [![Azure Functions](https://img.shields.io/badge/Azure_Functions-Python_3.11-0062ad?logo=azurefunctions&logoColor=white)](https://learn.microsoft.com/en-us/azure/azure-functions/)
 [![Azure Service Bus](https://img.shields.io/badge/Azure_Service_Bus-Standard-0078d4?logo=microsoftazure&logoColor=white)](https://learn.microsoft.com/en-us/azure/service-bus-messaging/)
@@ -14,16 +14,23 @@
 
 ---
 
-**Drop in a CSV. Or a PDF. Or an image of a receipt.**  
-The pipeline extracts it, cleans it, validates it, indexes it, and hands you back interactive charts — all without writing a single line of transformation code.
+**Extract, transform, validate, load, and visualize document data.**
+
+Process CSV, Excel, JSON, Word, PDF, and image inputs through message-driven stages. Azure OpenAI proposes transformation and validation plans; predefined Python functions execute approved operations.
 
 </div>
 
 ---
 
-## What's happening under the hood
+## Project scope
 
-When you upload a file, six Azure Functions wake up one after another — each triggered by a message on a Service Bus topic. Every agent does one job, hands its output to the next, and updates a shared state ledger in Table Storage so the frontend can show you live progress.
+Originally named **Invoice Triage**, this project demonstrates a document ETL workflow with LLM-assisted planning. It combines format-specific extraction, schema inference, predefined transformations, validation reports, persistence, and charts.
+
+The current implementation uses invoice-oriented prompts, operations, and search fields. Supporting another business domain requires adapting these rules and mappings. The repository URL and Azure deployment examples retain the original `invoice-triage` naming.
+
+## Pipeline flow
+
+A blob-triggered Azure Function starts each run. Five downstream workers handle extraction, transformation, validation, saving, and chart generation through Service Bus messages. A separate HTTP function handles uploads and exposes run status, backed by a shared Table Storage ledger.
 
 ```
 Your file → Blob Storage → Trigger → Extract → Transform → Validate → Save → Chart
@@ -33,7 +40,7 @@ Your file → Blob Storage → Trigger → Extract → Transform → Validate �
                                                                Frontend polls /api/runs/{id}
 ```
 
-No agent calls another directly. They only speak through messages — which means any agent can fail and retry independently without bringing the whole pipeline down.
+Stages exchange messages through Service Bus and persist intermediate data in Blob Storage. Table Storage records each run's state for progress tracking.
 
 ---
 
@@ -72,7 +79,7 @@ flowchart TB
 
 ---
 
-## How Each Agent Thinks
+## Pipeline stages
 
 ### Trigger Agent
 Wakes up the moment a file lands in the `uploads` blob container. It reads the `x-prompt` metadata tag (your natural language instruction), generates a `run_id`, writes the initial run record to Table Storage, and fires the first Service Bus message. It never touches the file itself.
@@ -91,7 +98,7 @@ prebuilt-read     →  raw text lines as last resort
 After parsing, it sends a 10-row sample to Azure OpenAI to infer the semantic schema — which columns mean what, what domain this data belongs to. The result is a `DataSchema` object that travels with every message from this point forward.
 
 ### Transform Agent
-Receives the schema and asks GPT to design a transformation recipe — a JSON list of operation names selected from a hardcoded allow-list. Python then executes those operations deterministically: column renames, type coercions, date normalisation, currency standardisation. **GPT never runs code. It only picks names.**
+Receives the schema and asks GPT to design a transformation recipe — a JSON list of operation names selected from a hardcoded allow-list. Python then executes those operations deterministically: column renames, type coercions, date normalisation, currency standardisation. **The model proposes operation names and parameters; the allow-listed Python dispatcher performs the transformations.**
 
 ### Validate Agent
 Generates validation rules the same way — JSON selecting from a fixed set of rule types (`not_null`, `range`, `regex`, `unique`, `allowed_values`, `positive_number`, `date_not_future`). It then runs a **single batch query** against AI Search to flag duplicates across the entire dataset (one HTTP call for up to 50 invoice IDs, not one call per row). Rows that fail rules go to a rejected set; the rest proceed.
